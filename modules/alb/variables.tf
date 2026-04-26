@@ -1,0 +1,10 @@
+variable "name_prefix" { type = string }
+variable "tags" { type = map(string) }
+variable "vpc_id" { type = string }
+variable "public_subnet_ids" { type = list(string) }
+variable "alb_sg_id" { type = string }
+variable "microservices" { type = map(any) }
+variable "active_color" { type = string }
+variable "enable_custom_domain" { type = bool }
+variable "domain_name" { type = string }
+variable "route53_zone_id" { type = string }

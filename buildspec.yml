@@ -1,0 +1,37 @@
+﻿version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  pre_build:
+    commands:
+      - echo "Logging in to Amazon ECR..."
+      - aws --version
+      - AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com
+      - IFS=',' read -ra SERVICE_LIST <<< "$SERVICES"
+  build:
+    commands:
+      - echo "Building and pushing images..."
+      - |
+        for SERVICE in "${SERVICE_LIST[@]}"; do
+          IMAGE_URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_PREFIX}-${SERVICE}:latest"
+          echo "Building $SERVICE -> $IMAGE_URI"
+          docker build -t "$IMAGE_URI" "services/${SERVICE}"
+          docker push "$IMAGE_URI"
+        done
+  post_build:
+    commands:
+      - echo "Forcing new deployments on ECS services..."
+      - |
+        for SERVICE in "${SERVICE_LIST[@]}"; do
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "${ECR_PREFIX}-${SERVICE}" \
+            --force-new-deployment
+        done
+
+artifacts:
+  files:
+    - '**/*'
