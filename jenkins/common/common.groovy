@@ -23,7 +23,7 @@ def prettyPrintJson(String payload) {
 }
 
 def servicesList(String rawServices) {
-  rawServices.split(',')*.trim().findAll { it }
+  rawServices.split(',').collect { it.trim() }.findAll { it }
 }
 
 def awsCredentialsOperation(Closure closure) {
