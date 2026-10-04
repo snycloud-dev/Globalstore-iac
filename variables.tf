@@ -113,9 +113,9 @@ variable "db_name" {
 }
 
 variable "db_engine_version" {
-  description = "RDS PostgreSQL engine version"
+  description = "RDS PostgreSQL engine version. Use the major version only (e.g. \"15\") so RDS picks a currently supported minor; auto_minor_version_upgrade keeps it current."
   type        = string
-  default     = "15.12"
+  default     = "15"
 }
 
 variable "github_connection_arn" {

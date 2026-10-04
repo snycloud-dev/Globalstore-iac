@@ -47,7 +47,7 @@ private_subnet_cidrs = [
 
 nat_gateway_count = 1
 
-db_engine_version          = "15.12"
+db_engine_version          = "15"
 db_instance_class          = "db.t3.micro"
 db_allocated_storage       = 20
 db_multi_az                = false
