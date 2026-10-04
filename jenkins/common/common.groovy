@@ -27,13 +27,13 @@ def servicesList(String rawServices) {
 }
 
 def awsCredentialsOperation(Closure closure) {
-  withCredentials([[
-    $class: 'AmazonWebServicesCredentialsBinding',
-    credentialsId: "${params.AWS_USER}",
-    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY',
-    sessionTokenVariable: 'AWS_SESSION_TOKEN'
-  ]]) {
+  def accessKeyCredId = params.AWS_ACCESS_KEY_CRED_ID?.trim() ?: 'AWS_ACCESS_KEY_ID'
+  def secretKeyCredId = params.AWS_SECRET_KEY_CRED_ID?.trim() ?: 'AWS_SECRET_ACCESS_KEY'
+
+  withCredentials([
+    string(credentialsId: accessKeyCredId, variable: 'AWS_ACCESS_KEY_ID'),
+    string(credentialsId: secretKeyCredId, variable: 'AWS_SECRET_ACCESS_KEY')
+  ]) {
     closure.call()
   }
 }

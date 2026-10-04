@@ -10,9 +10,15 @@ pipeline {
     string(name: 'GIT_REPO', defaultValue: 'https://github.com/snycloud-dev/Globalstore-iac.git', description: 'GitHub repository URL. Leave empty to use the Jenkins job SCM.')
     string(name: 'GIT_BRANCH', defaultValue: 'master', description: 'Git branch to build.')
     string(name: 'GIT_CREDENTIALS_ID', defaultValue: 'github-snycloud-dev-ID', description: 'Jenkins Username/Password credential (GitHub user + PAT).')
-    string(name: 'AWS_USER', defaultValue: 'aws-jenkins', description: 'Jenkins AWS credentials ID used by AmazonWebServicesCredentialsBinding.')
+    credentials(name: 'AWS_ACCESS_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_ACCESS_KEY_ID', required: true, description: 'Secret text credential holding the AWS access key ID.')
+    credentials(name: 'AWS_SECRET_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_SECRET_ACCESS_KEY', required: true, description: 'Secret text credential holding the AWS secret access key.')
     choice(name: 'Global_ENV', choices: ['dev', 'prod'], description: 'Terraform workspace and deployment environment.')
     string(name: 'AWS_REGION', defaultValue: 'ap-south-1', description: 'AWS region for Terraform, ECR, ECS, and EventBridge.')
+  }
+
+  environment {
+    AWS_DEFAULT_REGION = "${params.AWS_REGION}"
+    AWS_DEFAULT_OUTPUT = 'json'
   }
 
   stages {
@@ -39,6 +45,18 @@ pipeline {
           }
 
           sh 'git log -1 --pretty="Checked out %h (%an): %s"'
+        }
+      }
+    }
+
+    stage('Check Cloud env Reachable') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          echo 'Checking AWS reachable'
+          common.awsCredentialsOperation {
+            sh 'aws sts get-caller-identity'
+          }
         }
       }
     }
