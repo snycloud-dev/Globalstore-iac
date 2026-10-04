@@ -15,6 +15,10 @@ pipeline {
     choice(name: 'Global_ENV', choices: ['dev', 'prod'], description: 'Terraform workspace and deployment environment.')
     string(name: 'AWS_REGION', defaultValue: 'ap-south-1', description: 'AWS region for Terraform, ECR, ECS, and EventBridge.')
     string(name: 'TERRAFORM_PATH', defaultValue: '', description: 'Optional directory containing the terraform binary. Leave empty to use terraform from PATH.')
+    string(name: 'TF_VARS_FILE', defaultValue: '', description: 'Terraform var file. Leave empty to use globalstore-<Global_ENV>.tfvars.')
+    string(name: 'TF_PLAN_FILE', defaultValue: 'global.tfplan', description: 'Terraform plan output file.')
+    string(name: 'TF_STATE_BUCKET', defaultValue: '', description: 'Optional override for the Terraform state S3 bucket name.')
+    string(name: 'TF_LOCK_TABLE', defaultValue: '', description: 'Optional override for the Terraform lock DynamoDB table name.')
   }
 
   environment {
@@ -67,7 +71,24 @@ pipeline {
         script {
           def common = load 'jenkins/common/common.groovy'
           common.awsCredentialsOperation {
-            common.terraformInitWorkspace(params.Global_ENV)
+            def backendConfig = common.ensureRemoteBackend(params.Global_ENV)
+            common.terraformInitWorkspace(params.Global_ENV, backendConfig)
+          }
+        }
+      }
+    }
+
+    stage('Terraform Build Workloads') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          def tfVarsFile = params.TF_VARS_FILE?.trim() ?: "globalstore-${params.Global_ENV}.tfvars"
+          def planFile = params.TF_PLAN_FILE?.trim() ?: 'global.tfplan'
+
+          common.validateTfVarsForEnv(tfVarsFile, params.Global_ENV)
+
+          common.awsCredentialsOperation {
+            common.terraformBuildWorkloads(tfVarsFile, planFile)
           }
         }
       }

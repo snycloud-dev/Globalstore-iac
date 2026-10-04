@@ -31,6 +31,53 @@ def terraformInitWorkspace(String workspaceName, String backendConfigFile = '') 
   """
 }
 
+// Same as the local commands in doc/commands.md. Run terraformInitWorkspace() first.
+//   terraform plan -var-file="<tfvars>" -out="<plan>"
+//   terraform apply "<plan>"
+def terraformBuildWorkloads(String tfVarsFile, String planFile = 'global.tfplan') {
+  if (!fileExists(tfVarsFile)) {
+    error "terraformBuildWorkloads: var file '${tfVarsFile}' not found in workspace."
+  }
+  def tf = terraformBin()
+
+  sh """
+    set -e
+    # CI uses the injected AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, not a local AWS CLI profile
+    if [ -f local_provider_aws.tf ]; then
+      sed -i '/^[[:space:]]*profile[[:space:]]*=/d' local_provider_aws.tf
+    fi
+
+    echo "Active Terraform workspace: \$("${tf}" workspace show)"
+    "${tf}" plan -input=false -var-file="${tfVarsFile}" -out="${planFile}"
+    "${tf}" apply -input=false "${planFile}"
+  """
+}
+
+// Creates the S3 state bucket + DynamoDB lock table if missing and writes the backend config.
+// Returns the backend config file path for terraform init.
+def ensureRemoteBackend(String envName) {
+  def accountId = sh(
+    script: "aws sts get-caller-identity --query Account --output text --region '${params.AWS_REGION}'",
+    returnStdout: true
+  ).trim()
+
+  def bucketName = params.TF_STATE_BUCKET?.trim() ?: "${envName}-s3-01-globalstore-tfstate-${accountId}"
+  def lockTable = params.TF_LOCK_TABLE?.trim() ?: "${envName}-dynamodb-01-globalstore-tflock"
+
+  if (!checkBucketExists(bucketName)) {
+    echo "Creating Terraform state bucket ${bucketName}"
+    createStateBucket(bucketName)
+  }
+  if (!checkLockTableExists(lockTable)) {
+    echo "Creating Terraform lock table ${lockTable}"
+    createLockTable(lockTable)
+  }
+
+  writeRootBackendFiles(bucketName, lockTable, envName)
+  echo "Terraform backend ready: bucket=${bucketName}, table=${lockTable}"
+  return 'jenkins/generated/backend.hcl'
+}
+
 def parseJson(String payload) {
   new JsonSlurperClassic().parseText(payload)
 }
@@ -106,7 +153,8 @@ def createLockTable(String tableName) {
   """
 }
 
-def writeRootBackendFiles(String bucketName, String lockTable) {
+def writeRootBackendFiles(String bucketName, String lockTable, String envName = '') {
+  def stateEnv = envName?.trim() ?: params.AVS_ENV
   sh 'mkdir -p jenkins/generated'
 
   writeFile(
@@ -120,7 +168,7 @@ def writeRootBackendFiles(String bucketName, String lockTable) {
   writeFile(
     file: 'jenkins/generated/backend.hcl',
     text: """bucket         = "${bucketName}"
-key            = "globalstore/${params.AVS_ENV}/terraform.tfstate"
+key            = "globalstore/${stateEnv}/terraform.tfstate"
 region         = "${params.AWS_REGION}"
 dynamodb_table = "${lockTable}"
 encrypt        = true
@@ -128,13 +176,15 @@ encrypt        = true
   )
 }
 
-def validateTfVarsForEnv(String tfVarsFile) {
-  if (params.AVS_ENV == 'prod' && tfVarsFile.toLowerCase().contains('dev')) {
-    error "TF_VARS_FILE (${tfVarsFile}) does not match AVS_ENV (${params.AVS_ENV})."
+def validateTfVarsForEnv(String tfVarsFile, String envName = '') {
+  def targetEnv = envName?.trim() ?: params.AVS_ENV
+
+  if (targetEnv == 'prod' && tfVarsFile.toLowerCase().contains('dev')) {
+    error "TF_VARS_FILE (${tfVarsFile}) does not match environment (${targetEnv})."
   }
 
-  if (params.AVS_ENV == 'dev' && tfVarsFile.toLowerCase().contains('prod')) {
-    error "TF_VARS_FILE (${tfVarsFile}) does not match AVS_ENV (${params.AVS_ENV})."
+  if (targetEnv == 'dev' && tfVarsFile.toLowerCase().contains('prod')) {
+    error "TF_VARS_FILE (${tfVarsFile}) does not match environment (${targetEnv})."
   }
 }
 
