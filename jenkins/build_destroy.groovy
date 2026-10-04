@@ -18,7 +18,6 @@ pipeline {
     string(name: 'TF_VARS_FILE', defaultValue: '', description: 'Terraform var file. Leave empty to use globalstore-<Global_ENV>.tfvars.')
     string(name: 'TF_STATE_BUCKET', defaultValue: '', description: 'Optional override for the Terraform state S3 bucket name.')
     string(name: 'TF_LOCK_TABLE', defaultValue: '', description: 'Optional override for the Terraform lock DynamoDB table name.')
-    string(name: 'CONFIRM_DESTROY', defaultValue: '', description: 'Type the environment name (e.g. dev) to confirm. Anything else aborts the build.')
   }
 
   environment {
@@ -27,21 +26,11 @@ pipeline {
   }
 
   stages {
-    stage('Confirm Destroy Request') {
+    stage('Pull') {
       steps {
         script {
           currentBuild.displayName = "#${env.BUILD_NUMBER} | DESTROY | ${params.Global_ENV}"
 
-          if (params.CONFIRM_DESTROY?.trim() != params.Global_ENV) {
-            error "CONFIRM_DESTROY must be '${params.Global_ENV}' to destroy that environment (got '${params.CONFIRM_DESTROY}')."
-          }
-        }
-      }
-    }
-
-    stage('Pull') {
-      steps {
-        script {
           if (params.GIT_REPO?.trim()) {
             def branch = params.GIT_BRANCH?.trim() ?: 'master'
             def remoteConfig = [url: params.GIT_REPO.trim()]
@@ -116,9 +105,22 @@ pipeline {
         expression { env.HAS_STATE == 'true' }
       }
       steps {
-        timeout(time: 30, unit: 'MINUTES') {
-          input message: "Destroy ALL Globalstore resources in '${params.Global_ENV}' (${params.AWS_REGION})? Review the plan above first.",
-                ok: 'Destroy'
+        script {
+          def confirmation = ''
+          timeout(time: 30, unit: 'MINUTES') {
+            confirmation = input(
+              message: "Destroy ALL Globalstore resources in '${params.Global_ENV}' (${params.AWS_REGION})? Review the destroy plan above first.",
+              ok: 'Destroy',
+              parameters: [
+                string(name: 'CONFIRM_DESTROY', defaultValue: '', description: "Type '${params.Global_ENV}' to confirm.")
+              ]
+            )
+          }
+
+          if (confirmation?.trim() != params.Global_ENV) {
+            error "Destroy cancelled: confirmation '${confirmation}' does not match '${params.Global_ENV}'."
+          }
+          echo "Destroy of '${params.Global_ENV}' confirmed."
         }
       }
     }
