@@ -19,6 +19,8 @@ pipeline {
     string(name: 'TF_PLAN_FILE', defaultValue: 'global.tfplan', description: 'Terraform plan output file.')
     string(name: 'TF_STATE_BUCKET', defaultValue: '', description: 'Optional override for the Terraform state S3 bucket name.')
     string(name: 'TF_LOCK_TABLE', defaultValue: '', description: 'Optional override for the Terraform lock DynamoDB table name.')
+    string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag to push. ECS task definitions use container_image_tag (latest).')
+    string(name: 'SERVICES', defaultValue: 'catalog,cart,checkout', description: 'Comma-separated microservice list.')
   }
 
   environment {
@@ -89,6 +91,45 @@ pipeline {
 
           common.awsCredentialsOperation {
             common.terraformBuildWorkloads(tfVarsFile, planFile)
+          }
+        }
+      }
+    }
+
+    stage('ECR container image push') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            common.pushImagesToEcr(params.AWS_REGION, params.IMAGE_TAG, params.SERVICES)
+          }
+        }
+      }
+    }
+
+    stage('Deploy ECS Services') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            def outputs = common.terraformOutputs()
+            def clusterName = "${outputs.name_prefix.value}-cluster"
+            def serviceMap = outputs.blue_green_ecs_services.value
+            def services = common.servicesList(params.SERVICES)
+
+            def ecsServices = []
+            services.each { svc ->
+              ['blue', 'green'].each { color ->
+                def name = serviceMap["${svc}-${color}"]
+                if (!name) {
+                  error "No ECS service output found for ${svc}-${color}"
+                }
+                ecsServices << name
+              }
+            }
+
+            common.deployEcsServices(clusterName, ecsServices, params.AWS_REGION)
+            echo "Site: http://${outputs.alb_dns_name.value}/  (paths: ${services.collect { "/${it}/" }.join(', ')})"
           }
         }
       }

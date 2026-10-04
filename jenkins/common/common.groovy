@@ -53,6 +53,35 @@ def terraformBuildWorkloads(String tfVarsFile, String planFile = 'global.tfplan'
   """
 }
 
+def terraformOutputs() {
+  parseJson(terraform('output -json', true))
+}
+
+// Builds docker/services/<svc> images and pushes them to the ECR repos from terraform output.
+def pushImagesToEcr(String region, String imageTag, String services) {
+  sh """
+    set -e
+    docker --version
+    jq --version
+    chmod +x script/ecr-container-sync.sh
+    ./script/ecr-container-sync.sh -r '${region}' -t '${imageTag}' -s '${services}'
+  """
+}
+
+// Forces ECS to pull the latest image for each service and waits until they are stable.
+def deployEcsServices(String clusterName, List serviceNames, String region) {
+  if (!serviceNames) {
+    error 'deployEcsServices: no ECS services to deploy.'
+  }
+  serviceNames.each { svc ->
+    sh "aws ecs update-service --cluster '${clusterName}' --service '${svc}' --force-new-deployment --region '${region}' --query 'service.serviceName' --output text"
+  }
+  serviceNames.each { svc ->
+    sh "aws ecs wait services-stable --cluster '${clusterName}' --services '${svc}' --region '${region}'"
+  }
+  echo "ECS services stable: ${serviceNames.join(', ')}"
+}
+
 // Creates the S3 state bucket + DynamoDB lock table if missing and writes the backend config.
 // Returns the backend config file path for terraform init.
 def ensureRemoteBackend(String envName) {
