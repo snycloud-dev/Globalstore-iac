@@ -1,0 +1,236 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Globalstore — Catalog</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #111c35;
+      --surface-2: #172449;
+      --primary: #f97316;
+      --primary-ink: #0f172a;
+      --accent: #22d3ee;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1e293b 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 32px;
+      background: rgba(17, 28, 53, 0.85);
+      backdrop-filter: blur(6px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 20px;
+      letter-spacing: 0.3px;
+    }
+    .brand .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--primary);
+      box-shadow: 0 0 12px var(--primary);
+    }
+    nav a {
+      color: var(--text);
+      text-decoration: none;
+      margin-left: 20px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 500;
+      font-size: 14px;
+      transition: background 0.15s ease;
+    }
+    nav a:hover { background: rgba(255, 255, 255, 0.06); }
+    nav a.active { background: var(--primary); color: var(--primary-ink); }
+    nav a .badge {
+      display: inline-block;
+      min-width: 20px;
+      padding: 0 6px;
+      margin-left: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--primary-ink);
+      font-weight: 700;
+      font-size: 12px;
+      text-align: center;
+    }
+    main { max-width: 1100px; margin: 0 auto; padding: 32px; }
+    h1 { margin: 0 0 4px; font-size: 32px; }
+    .lede { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(249, 115, 22, 0.4);
+    }
+    .emoji { font-size: 52px; text-align: center; margin: 8px 0 14px; }
+    .name { font-weight: 600; font-size: 16px; margin: 0; }
+    .desc { color: var(--muted); font-size: 13px; margin: 4px 0 14px; flex: 1; }
+    .row { display: flex; align-items: center; justify-content: space-between; }
+    .price { font-weight: 700; font-size: 18px; color: var(--accent); }
+    button {
+      appearance: none;
+      border: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-ink);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: filter 0.15s ease;
+    }
+    button:hover { filter: brightness(1.1); }
+    button.added { background: var(--ok); }
+    footer {
+      color: var(--muted);
+      text-align: center;
+      font-size: 12px;
+      padding: 24px;
+    }
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--surface-2);
+      border: 1px solid rgba(34, 197, 94, 0.4);
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span> Globalstore</div>
+    <nav>
+      <a href="/catalog/" class="active">Catalog</a>
+      <a href="/cart/">Cart <span class="badge" id="cartBadge">0</span></a>
+      <a href="/checkout/">Checkout</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Today's menu</h1>
+    <p class="lede">Pick your favourites. Items are saved to your cart across services.</p>
+    <div class="grid" id="grid"></div>
+  </main>
+
+  <div class="toast" id="toast">Added to cart</div>
+
+  <footer>Served by <strong>catalog</strong> service · nginx :8080</footer>
+
+  <script>
+    const CATALOG = [
+      { id: "pizza",    name: "Margherita Pizza", desc: "Tomato, mozzarella, basil", price: 12.99, emoji: "🍕" },
+      { id: "burger",   name: "Classic Burger",   desc: "Beef patty, cheddar, brioche", price: 9.49,  emoji: "🍔" },
+      { id: "sushi",    name: "Sushi Platter",    desc: "Assorted nigiri and maki", price: 18.50, emoji: "🍣" },
+      { id: "padthai",  name: "Pad Thai",         desc: "Rice noodles, peanuts, lime", price: 11.25, emoji: "🍜" },
+      { id: "salad",    name: "Caesar Salad",     desc: "Romaine, parmesan, croutons", price: 7.99,  emoji: "🥗" },
+      { id: "tacos",    name: "Tacos al Pastor",  desc: "Marinated pork, pineapple", price: 8.75,  emoji: "🌮" },
+      { id: "cake",     name: "Chocolate Cake",   desc: "Warm, with vanilla ice cream", price: 5.50,  emoji: "🍰" },
+      { id: "lemonade", name: "Fresh Lemonade",   desc: "House-made, not too sweet", price: 3.25,  emoji: "🍋" }
+    ];
+    const CART_KEY = "globalstore_cart";
+
+    function loadCart() {
+      try { return JSON.parse(localStorage.getItem(CART_KEY)) || { items: [] }; }
+      catch (_) { return { items: [] }; }
+    }
+    function saveCart(cart) {
+      cart.updated_at = new Date().toISOString();
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    }
+    function cartCount(cart) {
+      return cart.items.reduce((n, it) => n + it.qty, 0);
+    }
+    function refreshBadge() {
+      document.getElementById("cartBadge").textContent = cartCount(loadCart());
+    }
+    function addToCart(itemId) {
+      const cart = loadCart();
+      const item = CATALOG.find(i => i.id === itemId);
+      if (!item) return;
+      const existing = cart.items.find(i => i.id === itemId);
+      if (existing) existing.qty += 1;
+      else cart.items.push({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, qty: 1 });
+      saveCart(cart);
+      refreshBadge();
+      showToast(`${item.emoji} ${item.name} added`);
+    }
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => t.classList.remove("show"), 1400);
+    }
+    function render() {
+      const grid = document.getElementById("grid");
+      grid.innerHTML = CATALOG.map(item => `
+        <div class="card">
+          <div class="emoji">${item.emoji}</div>
+          <p class="name">${item.name}</p>
+          <p class="desc">${item.desc}</p>
+          <div class="row">
+            <span class="price">$${item.price.toFixed(2)}</span>
+            <button data-id="${item.id}">Add</button>
+          </div>
+        </div>
+      `).join("");
+      grid.querySelectorAll("button[data-id]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          addToCart(btn.dataset.id);
+          btn.textContent = "Added";
+          btn.classList.add("added");
+          setTimeout(() => { btn.textContent = "Add"; btn.classList.remove("added"); }, 900);
+        });
+      });
+    }
+
+    render();
+    refreshBadge();
+    window.addEventListener("storage", refreshBadge);
+  </script>
+</body>
+</html>

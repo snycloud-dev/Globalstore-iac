@@ -207,4 +207,15 @@ done
 
 ### jenkins install
 
+cd /mnt/d
+java -jar jenkins.war --httpPort=8080
+# get the message like "2026-06-14 16:55:00.464+0000 [id=40]    INFO    hudson.lifecycle.Lifecycle#onReady: Jenkins is fully up and running"
+# http://localhost:8080/
+
+# Option 1
+cat ~/.jenkins/secrets/initialAdminPassword
+
+# Option 2
+sudo cat /root/.jenkins/secrets/initialAdminPassword
+
 

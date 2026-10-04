@@ -1,0 +1,262 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Globalstore — Cart</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #111c35;
+      --surface-2: #172449;
+      --primary: #f97316;
+      --primary-ink: #0f172a;
+      --accent: #22d3ee;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1e293b 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 32px;
+      background: rgba(17, 28, 53, 0.85);
+      backdrop-filter: blur(6px);
+      position: sticky; top: 0; z-index: 10;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; }
+    .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 12px var(--primary); }
+    nav a {
+      color: var(--text); text-decoration: none; margin-left: 20px;
+      padding: 8px 14px; border-radius: 8px; font-weight: 500; font-size: 14px;
+      transition: background 0.15s ease;
+    }
+    nav a:hover { background: rgba(255, 255, 255, 0.06); }
+    nav a.active { background: var(--primary); color: var(--primary-ink); }
+    nav a .badge {
+      display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px;
+      border-radius: 999px; background: var(--accent); color: var(--primary-ink);
+      font-weight: 700; font-size: 12px; text-align: center;
+    }
+    main { max-width: 820px; margin: 0 auto; padding: 32px; }
+    h1 { margin: 0 0 24px; font-size: 32px; }
+    .empty {
+      background: var(--surface);
+      border: 1px dashed rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      padding: 48px 24px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .empty a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .item {
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: 48px 1fr auto auto auto;
+      gap: 16px;
+      align-items: center;
+    }
+    .item .emoji { font-size: 32px; text-align: center; }
+    .item .name { font-weight: 600; font-size: 15px; }
+    .item .unit { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .qty {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      padding: 4px;
+    }
+    .qty button {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border: 0; font-size: 16px; font-weight: 700;
+      cursor: pointer;
+    }
+    .qty button:hover { background: rgba(255, 255, 255, 0.12); }
+    .qty span { min-width: 28px; text-align: center; font-weight: 600; }
+    .line-total { font-weight: 700; color: var(--accent); min-width: 72px; text-align: right; }
+    .remove {
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      cursor: pointer;
+      font-size: 18px;
+      padding: 6px;
+      border-radius: 8px;
+    }
+    .remove:hover { color: var(--danger); background: rgba(239, 68, 68, 0.08); }
+    .summary {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 14px;
+      padding: 20px 22px;
+    }
+    .summary-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 6px 0;
+      font-size: 14px;
+    }
+    .summary-row.total {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      margin-top: 10px;
+      padding-top: 14px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .summary-row .accent { color: var(--accent); }
+    .actions {
+      display: flex; justify-content: flex-end; gap: 12px; margin-top: 18px;
+    }
+    button.primary {
+      background: var(--primary); color: var(--primary-ink);
+      border: 0; padding: 12px 22px; border-radius: 10px;
+      font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    button.primary:hover { filter: brightness(1.1); }
+    button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.ghost {
+      background: transparent; color: var(--muted);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 12px 18px; border-radius: 10px;
+      font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    button.ghost:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.24); }
+    footer {
+      color: var(--muted); text-align: center; font-size: 12px; padding: 24px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span> Globalstore</div>
+    <nav>
+      <a href="/catalog/">Catalog</a>
+      <a href="/cart/" class="active">Cart <span class="badge" id="cartBadge">0</span></a>
+      <a href="/checkout/">Checkout</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Your cart</h1>
+    <div id="body"></div>
+  </main>
+
+  <footer>Served by <strong>cart</strong> service · nginx :8081</footer>
+
+  <script>
+    const CART_KEY = "globalstore_cart";
+    const TAX_RATE = 0.08;
+    const DELIVERY_FEE = 2.50;
+
+    function loadCart() {
+      try { return JSON.parse(localStorage.getItem(CART_KEY)) || { items: [] }; }
+      catch (_) { return { items: [] }; }
+    }
+    function saveCart(cart) {
+      cart.updated_at = new Date().toISOString();
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    }
+    function totals(cart) {
+      const subtotal = cart.items.reduce((s, it) => s + it.price * it.qty, 0);
+      const delivery = cart.items.length > 0 ? DELIVERY_FEE : 0;
+      const tax = subtotal * TAX_RATE;
+      return { subtotal, delivery, tax, total: subtotal + delivery + tax };
+    }
+    function count(cart) { return cart.items.reduce((n, it) => n + it.qty, 0); }
+
+    function changeQty(id, delta) {
+      const cart = loadCart();
+      const item = cart.items.find(i => i.id === id);
+      if (!item) return;
+      item.qty += delta;
+      if (item.qty <= 0) cart.items = cart.items.filter(i => i.id !== id);
+      saveCart(cart);
+      render();
+    }
+    function removeItem(id) {
+      const cart = loadCart();
+      cart.items = cart.items.filter(i => i.id !== id);
+      saveCart(cart);
+      render();
+    }
+    function clearCart() {
+      saveCart({ items: [] });
+      render();
+    }
+
+    function render() {
+      const cart = loadCart();
+      document.getElementById("cartBadge").textContent = count(cart);
+      const body = document.getElementById("body");
+      if (cart.items.length === 0) {
+        body.innerHTML = `
+          <div class="empty">
+            Your cart is empty. <a href="/catalog/">Browse the menu →</a>
+          </div>`;
+        return;
+      }
+      const t = totals(cart);
+      body.innerHTML = `
+        <div class="list">
+          ${cart.items.map(it => `
+            <div class="item">
+              <div class="emoji">${it.emoji || "🍽️"}</div>
+              <div>
+                <div class="name">${it.name}</div>
+                <div class="unit">$${it.price.toFixed(2)} each</div>
+              </div>
+              <div class="qty">
+                <button data-act="dec" data-id="${it.id}" aria-label="Decrease">−</button>
+                <span>${it.qty}</span>
+                <button data-act="inc" data-id="${it.id}" aria-label="Increase">+</button>
+              </div>
+              <div class="line-total">$${(it.price * it.qty).toFixed(2)}</div>
+              <button class="remove" data-act="rm" data-id="${it.id}" aria-label="Remove">✕</button>
+            </div>
+          `).join("")}
+        </div>
+        <div class="summary">
+          <div class="summary-row"><span>Subtotal</span><span>$${t.subtotal.toFixed(2)}</span></div>
+          <div class="summary-row"><span>Delivery</span><span>$${t.delivery.toFixed(2)}</span></div>
+          <div class="summary-row"><span>Tax (8%)</span><span>$${t.tax.toFixed(2)}</span></div>
+          <div class="summary-row total"><span>Total</span><span class="accent">$${t.total.toFixed(2)}</span></div>
+          <div class="actions">
+            <button class="ghost" id="clearBtn">Clear cart</button>
+            <button class="primary" id="checkoutBtn">Proceed to checkout →</button>
+          </div>
+        </div>
+      `;
+      body.querySelectorAll("button[data-act]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const act = btn.dataset.act;
+          if (act === "inc") changeQty(id, 1);
+          else if (act === "dec") changeQty(id, -1);
+          else if (act === "rm") removeItem(id);
+        });
+      });
+      document.getElementById("clearBtn").addEventListener("click", clearCart);
+      document.getElementById("checkoutBtn").addEventListener("click", () => {
+        window.location.href = "/checkout/";
+      });
+    }
+
+    render();
+    window.addEventListener("storage", render);
+  </script>
+</body>
+</html>

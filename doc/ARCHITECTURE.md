@@ -1,4 +1,6 @@
-# Globalstore — Simple Architecture
+# Globalstore — Simple Architecture:
+
+image.png
 
 Globalstore is a small **food ordering** web app split into three
 containerised microservices (`catalog`, `cart`, `checkout`) that run on

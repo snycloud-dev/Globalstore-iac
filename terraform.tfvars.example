@@ -1,0 +1,30 @@
+project_name         = "globalstore"
+environment          = "development"
+org_code             = "gst"
+platform_code        = "glo"
+environment_code     = "dev"
+stack_code           = "edge"
+name_instance_number = 1
+
+aws_region      = "us-east-1"
+app_domain_name = "store-dev.example.com"
+enable_custom_domain = false
+route53_zone_id = "Z123456789EXAMPLE"
+alarm_email     = "platform-alerts@example.com"
+
+github_repo   = "your-org/globalstore"
+github_branch = "main"
+
+active_deployment_color = "blue"
+standby_desired_count   = 1
+
+app_secrets = {
+  jwt_secret       = "replace-me"
+  api_key          = "replace-me"
+  encryption_key   = "replace-me"
+}
+
+app_operational_parameters = {
+  log_level       = "info"
+  feature_checkout = "enabled"
+}
