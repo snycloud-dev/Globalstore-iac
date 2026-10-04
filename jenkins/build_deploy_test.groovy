@@ -112,15 +112,15 @@ pipeline {
         script {
           def common = load 'jenkins/common/common.groovy'
           common.awsCredentialsOperation {
-            def outputs = common.terraformOutputs()
-            def clusterName = "${outputs.name_prefix.value}-cluster"
-            def serviceMap = outputs.blue_green_ecs_services.value
+            def namePrefix = common.terraformOutputRaw('name_prefix')
+            def albDnsName = common.terraformOutputRaw('alb_dns_name')
+            def clusterName = "${namePrefix}-cluster"
             def services = common.servicesList(params.SERVICES)
 
             def ecsServices = []
             services.each { svc ->
               ['blue', 'green'].each { color ->
-                def name = serviceMap["${svc}-${color}"]
+                def name = common.terraformOutputMapValue('blue_green_ecs_services', "${svc}-${color}")
                 if (!name) {
                   error "No ECS service output found for ${svc}-${color}"
                 }
@@ -129,9 +129,41 @@ pipeline {
             }
 
             common.deployEcsServices(clusterName, ecsServices, params.AWS_REGION)
-            echo "Site: http://${outputs.alb_dns_name.value}/  (paths: ${services.collect { "/${it}/" }.join(', ')})"
+            echo "Site: http://${albDnsName}/  (paths: ${services.collect { "/${it}/" }.join(', ')})"
+
+            sh 'mkdir -p reports'
+            writeFile(
+              file: 'reports/deployment-summary.txt',
+              text: """Build:        ${env.BUILD_TAG}
+Environment:  ${params.Global_ENV}
+Region:       ${params.AWS_REGION}
+Image tag:    ${params.IMAGE_TAG}
+ECS cluster:  ${clusterName}
+ECS services: ${ecsServices.join(', ')}
+Site URLs:
+${services.collect { "  http://${albDnsName}/${it}/" }.join('\n')}
+"""
+            )
           }
         }
+      }
+    }
+  }
+
+  post {
+    always {
+      script {
+        try {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            common.collectBuildReports(params.IMAGE_TAG)
+          }
+        } catch (err) {
+          echo "Report collection skipped: ${err}"
+        }
+
+        // Only readable reports. Never the binary plan, state or .terraform/ (they hold secrets).
+        archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true, fingerprint: true
       }
     }
   }
