@@ -10,8 +10,8 @@ pipeline {
     string(name: 'GIT_REPO', defaultValue: 'https://github.com/snycloud-dev/Globalstore-iac.git', description: 'GitHub repository URL. Leave empty to use the Jenkins job SCM.')
     string(name: 'GIT_BRANCH', defaultValue: 'master', description: 'Git branch to build.')
     string(name: 'GIT_CREDENTIALS_ID', defaultValue: 'github-snycloud-dev-ID', description: 'Jenkins Username/Password credential (GitHub user + PAT).')
-    credentials(name: 'AWS_ACCESS_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_ACCESS_KEY_ID', required: true, description: 'Secret text credential holding the AWS access key ID.')
-    credentials(name: 'AWS_SECRET_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_SECRET_ACCESS_KEY', required: true, description: 'Secret text credential holding the AWS secret access key.')
+    credentials(name: 'AWS_ACCESS_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_ACCESS_KEY_CRED_ID', required: true, description: 'Secret text credential holding the AWS access key ID.')
+    credentials(name: 'AWS_SECRET_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_SECRET_KEY_CRED_ID', required: true, description: 'Secret text credential holding the AWS secret access key.')
     choice(name: 'Global_ENV', choices: ['dev', 'prod'], description: 'Terraform workspace and deployment environment.')
     string(name: 'AWS_REGION', defaultValue: 'ap-south-1', description: 'AWS region for Terraform, ECR, ECS, and EventBridge.')
   }

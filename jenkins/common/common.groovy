@@ -27,8 +27,8 @@ def servicesList(String rawServices) {
 }
 
 def awsCredentialsOperation(Closure closure) {
-  def accessKeyCredId = params.AWS_ACCESS_KEY_CRED_ID?.trim() ?: 'AWS_ACCESS_KEY_ID'
-  def secretKeyCredId = params.AWS_SECRET_KEY_CRED_ID?.trim() ?: 'AWS_SECRET_ACCESS_KEY'
+  def accessKeyCredId = params.AWS_ACCESS_KEY_CRED_ID?.trim() ?: 'AWS_ACCESS_KEY_CRED_ID'
+  def secretKeyCredId = params.AWS_SECRET_KEY_CRED_ID?.trim() ?: 'AWS_SECRET_KEY_CRED_ID'
 
   withCredentials([
     string(credentialsId: accessKeyCredId, variable: 'AWS_ACCESS_KEY_ID'),
