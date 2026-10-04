@@ -14,6 +14,7 @@ pipeline {
     credentials(name: 'AWS_SECRET_KEY_CRED_ID', credentialType: 'org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl', defaultValue: 'AWS_SECRET_KEY_CRED_ID', required: true, description: 'Secret text credential holding the AWS secret access key.')
     choice(name: 'Global_ENV', choices: ['dev', 'prod'], description: 'Terraform workspace and deployment environment.')
     string(name: 'AWS_REGION', defaultValue: 'ap-south-1', description: 'AWS region for Terraform, ECR, ECS, and EventBridge.')
+    string(name: 'TERRAFORM_PATH', defaultValue: '', description: 'Optional directory containing the terraform binary. Leave empty to use terraform from PATH.')
   }
 
   environment {
@@ -56,6 +57,17 @@ pipeline {
           echo 'Checking AWS reachable'
           common.awsCredentialsOperation {
             sh 'aws sts get-caller-identity'
+          }
+        }
+      }
+    }
+
+    stage('Terraform Init & Workspace') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            common.terraformInitWorkspace(params.Global_ENV)
           }
         }
       }

@@ -14,6 +14,23 @@ def terraform(String args, boolean captureOutput = false) {
   sh command
 }
 
+def terraformInitWorkspace(String workspaceName, String backendConfigFile = '') {
+  if (!workspaceName?.trim()) {
+    error 'terraformInitWorkspace: workspace name is empty.'
+  }
+  def tf = terraformBin()
+  def name = workspaceName.trim()
+  def backendArgs = backendConfigFile?.trim() ? "-reconfigure -backend-config=${backendConfigFile.trim()}" : ''
+
+  sh """
+    set -e
+    "${tf}" -v
+    "${tf}" init -input=false ${backendArgs}
+    "${tf}" workspace new ${name} || "${tf}" workspace select ${name}
+    echo "Active Terraform workspace: \$("${tf}" workspace show)"
+  """
+}
+
 def parseJson(String payload) {
   new JsonSlurperClassic().parseText(payload)
 }
