@@ -22,6 +22,7 @@ pipeline {
     string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Image tag to push and release. Each slot runs the digest the tag pointed to at deploy time.')
     string(name: 'TRAFFIC_STEPS', defaultValue: '10,50,100', description: 'Percent of traffic on the new slot at each step. Must end in 100.')
     string(name: 'SOAK_SECONDS', defaultValue: '60', description: 'Seconds to watch health after each traffic step.')
+    booleanParam(name: 'SKIP_BUILD_DEPLOY', defaultValue: false, description: 'Skip Terraform apply, image push, standby deploy and smoke test. Starts from the ZAP scan of the standby slot that is already deployed.')
   }
 
   environment {
@@ -92,6 +93,15 @@ pipeline {
           common.awsCredentialsOperation {
             // Empty on a first deploy, before Terraform has created the parameter
             env.ACTIVE_COLOR = common.blueGreen('active', true)
+
+            if (params.SKIP_BUILD_DEPLOY) {
+              if (!env.ACTIVE_COLOR?.trim()) {
+                error('SKIP_BUILD_DEPLOY needs an existing deployment, but no active slot is recorded yet. Run once without it.')
+              }
+              // Normally set by Terraform Build Workloads, which is skipped
+              env.TARGET_COLOR = common.standbyColor(env.ACTIVE_COLOR)
+              echo "SKIP_BUILD_DEPLOY: reusing standby slot ${env.TARGET_COLOR} as deployed. Current slots:\n${common.blueGreen('status', true)}"
+            }
           }
           echo "Release ${env.RELEASE_TAG}. Active slot: ${env.ACTIVE_COLOR ?: 'none yet'}"
         }
@@ -99,6 +109,7 @@ pipeline {
     }
 
     stage('Terraform Build Workloads') {
+      when { expression { !params.SKIP_BUILD_DEPLOY } }
       steps {
         script {
           def common = load 'jenkins/common/common.groovy'
@@ -117,6 +128,7 @@ pipeline {
     }
 
     stage('ECR container image push') {
+      when { expression { !params.SKIP_BUILD_DEPLOY } }
       steps {
         script {
           def common = load 'jenkins/common/common.groovy'
@@ -128,6 +140,7 @@ pipeline {
     }
 
     stage('Deploy Standby Slot') {
+      when { expression { !params.SKIP_BUILD_DEPLOY } }
       steps {
         script {
           def common = load 'jenkins/common/common.groovy'
@@ -139,6 +152,7 @@ pipeline {
     }
 
     stage('Smoke Test Standby') {
+      when { expression { !params.SKIP_BUILD_DEPLOY } }
       steps {
         script {
           def common = load 'jenkins/common/common.groovy'
