@@ -34,17 +34,19 @@ def terraformInitWorkspace(String workspaceName, String backendConfigFile = '') 
 // Same as the local commands in doc/commands.md. Run terraformInitWorkspace() first.
 //   terraform plan -var-file="<tfvars>" -out="<plan>"
 //   terraform apply "<plan>"
-def terraformBuildWorkloads(String tfVarsFile, String planFile = 'global.tfplan') {
+// activeColor comes from SSM, so an apply cannot move traffic back to the tfvars colour.
+def terraformBuildWorkloads(String tfVarsFile, String planFile = 'global.tfplan', String activeColor = '') {
   if (!fileExists(tfVarsFile)) {
     error "terraformBuildWorkloads: var file '${tfVarsFile}' not found in workspace."
   }
   def tf = terraformBin()
+  def colorArg = activeColor?.trim() ? "-var=active_deployment_color=${activeColor.trim()}" : ''
 
   prepareCiProvider()
   sh """
     set -e
     echo "Active Terraform workspace: \$("${tf}" workspace show)"
-    "${tf}" plan -input=false -var-file="${tfVarsFile}" -out="${planFile}"
+    "${tf}" plan -input=false -var-file="${tfVarsFile}" ${colorArg} -out="${planFile}"
     "${tf}" apply -input=false "${planFile}"
   """
 }
@@ -130,13 +132,6 @@ def terraformOutputRaw(String outputName) {
   terraform("output -raw ${outputName}", true)
 }
 
-def terraformOutputMapValue(String outputName, String key) {
-  sh(
-    script: "\"${terraformBin()}\" output -json ${outputName} | jq -r --arg k '${key}' '.[\$k] // empty'",
-    returnStdout: true
-  ).trim()
-}
-
 // Builds docker/services/<svc> images and pushes them to the ECR repos from terraform output.
 def pushImagesToEcr(String region, String imageTag, String services) {
   sh """
@@ -148,18 +143,133 @@ def pushImagesToEcr(String region, String imageTag, String services) {
   """
 }
 
-// Forces ECS to pull the latest image for each service and waits until they are stable.
-def deployEcsServices(String clusterName, List serviceNames, String region) {
-  if (!serviceNames) {
-    error 'deployEcsServices: no ECS services to deploy.'
+// Each slot is pinned to the image digest at deploy time, so reusing latest is safe.
+def resolveReleaseTag(String imageTag) {
+  imageTag?.trim() ?: 'latest'
+}
+
+// Runs a script/ecs-blue-green.sh command. See that script for the release steps.
+def blueGreen(String command, boolean captureOutput = false) {
+  def script = "TF_BIN=\"${terraformBin()}\" bash script/ecs-blue-green.sh -r '${params.AWS_REGION}' ${command}"
+  if (captureOutput) {
+    return sh(script: script, returnStdout: true).trim()
   }
-  serviceNames.each { svc ->
-    sh "aws ecs update-service --cluster '${clusterName}' --service '${svc}' --force-new-deployment --region '${region}' --query 'service.serviceName' --output text"
+  sh script
+}
+
+def standbyColor(String activeColor) {
+  activeColor == 'blue' ? 'green' : 'blue'
+}
+
+// Runs the ZAP baseline (passive, safe for prod) scan against each service's ALB URL.
+//
+// ZAP runs inside its own container. Nothing from the host is mounted: reports are written to
+// /zap/wrk in the container and copied to <reportDir> in the workspace with `docker cp` at the
+// end. This also works when Jenkins itself runs in Docker, where host path mounts break.
+//
+// With slot set, every request carries X-Deployment-Slot: <slot>, so the ALB sends the scan
+// to that slot only (the standby release, before it takes traffic). Empty slot scans the live path.
+//
+// Per service, <reportDir> gets:
+//   zap-<svc>.conf  default rule config generated for that URL (-g, all rules WARN). Copy one to
+//                   .zap/rules.tsv, set rules to FAIL, and commit it to make findings block releases.
+//   zap-<svc>.html / .json / .md  the scan report
+// plus zap-summary.txt with each service's result and alert counts by risk.
+//
+// Returns the worst ZAP exit code: 0 pass (warnings allowed by -I), 1 a FAIL-level alert,
+// 3 or more the scan itself failed.
+def zapBaselineScan(String services, String zapImage, String slot = '', String reportDir = 'reports/zap') {
+  def albDnsName = terraformOutputRaw('alb_dns_name')
+  def slotName = slot?.trim() ?: ''
+  if (slotName && !(slotName in ['blue', 'green'])) {
+    error "zapBaselineScan: slot must be blue or green, got '${slotName}'."
   }
-  serviceNames.each { svc ->
-    sh "aws ecs wait services-stable --cluster '${clusterName}' --services '${svc}' --region '${region}'"
-  }
-  echo "ECS services stable: ${serviceNames.join(', ')}"
+  // ZAP replacer rule: add the slot header to every request, including spidered pages
+  def slotArgs = slotName ? "-z \"-config replacer.full_list(0).description=deployment-slot" +
+    " -config replacer.full_list(0).enabled=true" +
+    " -config replacer.full_list(0).matchtype=REQ_HEADER" +
+    " -config replacer.full_list(0).matchstr=X-Deployment-Slot" +
+    " -config replacer.full_list(0).regex=false" +
+    " -config replacer.full_list(0).replacement=${slotName}\"" : ''
+  def target = slotName ? "slot ${slotName}" : 'live traffic'
+  // One container per build, so parallel jobs on the same agent do not collide
+  def container = "zap-${env.BUILD_TAG ?: 'local'}".replaceAll('[^A-Za-z0-9_.-]', '-')
+
+  return sh(script: """
+    set +e
+    ZAP_CONTAINER='${container}'
+    cleanup() { docker rm -f "\$ZAP_CONTAINER" >/dev/null 2>&1; }
+    # Remove the container even if the scan fails or the build is aborted
+    trap cleanup EXIT INT TERM
+
+    rm -rf ${reportDir}
+    mkdir -p ${reportDir}
+    cleanup
+
+    docker pull -q '${zapImage}' >/dev/null || echo "WARN: could not pull ${zapImage}; using the cached image."
+
+    # Keep one ZAP container alive for all services and run each scan with docker exec.
+    # root, as in the official zaproxy GitHub actions, so ZAP can write to /zap/wrk.
+    if ! docker run -d --name "\$ZAP_CONTAINER" --user root --entrypoint sleep '${zapImage}' infinity >/dev/null; then
+      echo "ERROR: could not start the ZAP container."
+      exit 3
+    fi
+    docker exec "\$ZAP_CONTAINER" mkdir -p /zap/wrk || exit 3
+
+    rules=''
+    if [ -f .zap/rules.tsv ]; then
+      echo "Using rule config .zap/rules.tsv"
+      docker cp .zap/rules.tsv "\$ZAP_CONTAINER":/zap/wrk/rules.tsv && rules='-c rules.tsv'
+    fi
+
+    worst=0
+    results=''
+    for svc in \$(echo '${services}' | tr ',' ' '); do
+      url="http://${albDnsName}/\${svc}/"
+      echo "===== ZAP baseline (${target}): \${url} ====="
+      docker exec "\$ZAP_CONTAINER" zap-baseline.py -t "\${url}" -I \${rules} ${slotArgs} \\
+        -g "zap-\${svc}.conf" \\
+        -r "zap-\${svc}.html" -J "zap-\${svc}.json" -w "zap-\${svc}.md"
+      rc=\$?
+      results="\${results} \${svc}=\${rc}"
+      [ "\${rc}" -gt "\${worst}" ] && worst=\${rc}
+    done
+
+    # Copy every report and generated config from the container into the workspace
+    if ! docker cp "\$ZAP_CONTAINER":/zap/wrk/. ${reportDir}/; then
+      echo "ERROR: could not copy the ZAP reports out of the container."
+      [ "\${worst}" -lt 3 ] && worst=3
+    fi
+
+    {
+      echo "ZAP baseline scan"
+      echo "Target:  ${target} via http://${albDnsName}/"
+      echo "Image:   ${zapImage}"
+      echo "Rules:   \${rules:-default (all WARN)}"
+      echo
+      for pair in \${results}; do
+        svc=\${pair%=*}
+        rc=\${pair#*=}
+        case "\${rc}" in
+          0) verdict='PASS' ;;
+          1) verdict='FAIL (FAIL-level alerts)' ;;
+          2) verdict='WARN' ;;
+          *) verdict="ERROR (exit \${rc})" ;;
+        esac
+        alerts='no report'
+        if [ -f ${reportDir}/zap-\${svc}.json ]; then
+          alerts=\$(jq -r '.site[]?.alerts[]?.riskdesc | split(" ")[0]' ${reportDir}/zap-\${svc}.json \\
+            | sort | uniq -c | awk '{ printf "%s=%s ", \$2, \$1 }')
+          alerts=\${alerts:-no alerts}
+        fi
+        echo "\${svc}: \${verdict}  alerts: \${alerts}"
+        echo "  http://${albDnsName}/\${svc}/  -> zap-\${svc}.html"
+      done
+    } > ${reportDir}/zap-summary.txt
+    cat ${reportDir}/zap-summary.txt
+
+    exit \${worst}
+  """, returnStatus: true)
 }
 
 // Writes human-readable build reports into reports/ for archiveArtifacts.

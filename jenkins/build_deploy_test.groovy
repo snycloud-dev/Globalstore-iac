@@ -19,13 +19,17 @@ pipeline {
     string(name: 'TF_PLAN_FILE', defaultValue: 'global.tfplan', description: 'Terraform plan output file.')
     string(name: 'TF_STATE_BUCKET', defaultValue: '', description: 'Optional override for the Terraform state S3 bucket name.')
     string(name: 'TF_LOCK_TABLE', defaultValue: '', description: 'Optional override for the Terraform lock DynamoDB table name.')
-    string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag to push. ECS task definitions use container_image_tag (latest).')
-    string(name: 'SERVICES', defaultValue: 'catalog,cart,checkout', description: 'Comma-separated microservice list.')
+    string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Image tag to push and release. Each slot runs the digest the tag pointed to at deploy time.')
+    string(name: 'TRAFFIC_STEPS', defaultValue: '10,50,100', description: 'Percent of traffic on the new slot at each step. Must end in 100.')
+    string(name: 'SOAK_SECONDS', defaultValue: '60', description: 'Seconds to watch health after each traffic step.')
   }
 
   environment {
     AWS_DEFAULT_REGION = "${params.AWS_REGION}"
     AWS_DEFAULT_OUTPUT = 'json'
+    // Traffic moves for all services at once, so a release always includes all of them.
+    SERVICES = 'catalog,cart,checkout'
+    ZAP_IMAGE = 'ghcr.io/zaproxy/zaproxy:stable'
   }
 
   stages {
@@ -80,6 +84,20 @@ pipeline {
       }
     }
 
+    stage('Resolve Active Slot') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          env.RELEASE_TAG = common.resolveReleaseTag(params.IMAGE_TAG)
+          common.awsCredentialsOperation {
+            // Empty on a first deploy, before Terraform has created the parameter
+            env.ACTIVE_COLOR = common.blueGreen('active', true)
+          }
+          echo "Release ${env.RELEASE_TAG}. Active slot: ${env.ACTIVE_COLOR ?: 'none yet'}"
+        }
+      }
+    }
+
     stage('Terraform Build Workloads') {
       steps {
         script {
@@ -90,8 +108,10 @@ pipeline {
           common.validateTfVarsForEnv(tfVarsFile, params.Global_ENV)
 
           common.awsCredentialsOperation {
-            common.terraformBuildWorkloads(tfVarsFile, planFile)
+            common.terraformBuildWorkloads(tfVarsFile, planFile, env.ACTIVE_COLOR)
+            env.ACTIVE_COLOR = common.blueGreen('active', true)
           }
+          env.TARGET_COLOR = common.standbyColor(env.ACTIVE_COLOR)
         }
       }
     }
@@ -101,34 +121,96 @@ pipeline {
         script {
           def common = load 'jenkins/common/common.groovy'
           common.awsCredentialsOperation {
-            common.pushImagesToEcr(params.AWS_REGION, params.IMAGE_TAG, params.SERVICES)
+            common.pushImagesToEcr(params.AWS_REGION, env.RELEASE_TAG, env.SERVICES)
           }
         }
       }
     }
 
-    stage('Deploy ECS Services') {
+    stage('Deploy Standby Slot') {
       steps {
         script {
           def common = load 'jenkins/common/common.groovy'
           common.awsCredentialsOperation {
-            def namePrefix = common.terraformOutputRaw('name_prefix')
-            def albDnsName = common.terraformOutputRaw('alb_dns_name')
-            def clusterName = "${namePrefix}-cluster"
-            def services = common.servicesList(params.SERVICES)
+            common.blueGreen("deploy ${env.TARGET_COLOR} '${env.RELEASE_TAG}'")
+          }
+        }
+      }
+    }
 
-            def ecsServices = []
-            services.each { svc ->
-              ['blue', 'green'].each { color ->
-                def name = common.terraformOutputMapValue('blue_green_ecs_services', "${svc}-${color}")
-                if (!name) {
-                  error "No ECS service output found for ${svc}-${color}"
-                }
-                ecsServices << name
-              }
+    stage('Smoke Test Standby') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            common.blueGreen("smoke ${env.TARGET_COLOR}")
+          }
+        }
+      }
+    }
+
+    // DAST gate: scans the standby slot through the ALB (X-Deployment-Slot header) while it has
+    // no live traffic. A finding stops the release here, so nothing has to be rolled back.
+    stage('ZAP Baseline Scan') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          def rc = 0
+          // ZAP runs in its own container; reports are copied to reports/zap/ in the workspace
+          timeout(time: 30, unit: 'MINUTES') {
+            common.awsCredentialsOperation {
+              rc = common.zapBaselineScan(env.SERVICES, env.ZAP_IMAGE, env.TARGET_COLOR)
             }
+          }
+          // Archive now, so the prod approver can read the report before approving
+          archiveArtifacts artifacts: 'reports/zap/**', allowEmptyArchive: true
+          if (rc == 1) {
+            error("ZAP baseline reported FAIL-level alerts on slot ${env.TARGET_COLOR}. Traffic was not moved. See reports/zap/.")
+          } else if (rc != 0) {
+            // Fail closed: an unscanned release does not go live
+            error("ZAP baseline scan did not complete (exit ${rc}). Traffic was not moved. See the console log.")
+          }
+        }
+      }
+    }
 
-            common.deployEcsServices(clusterName, ecsServices, params.AWS_REGION)
+    stage('Approve Traffic Shift') {
+      when {
+        expression { params.Global_ENV == 'prod' }
+      }
+      steps {
+        timeout(time: 30, unit: 'MINUTES') {
+          input(
+            message: "ZAP passed on ${env.TARGET_COLOR}. Move prod traffic from ${env.ACTIVE_COLOR} to ${env.TARGET_COLOR} (${env.RELEASE_TAG})?",
+            ok: 'Shift traffic'
+          )
+        }
+      }
+    }
+
+    stage('Shift Traffic') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            // New parameters are empty on the first run after this pipeline changes
+            def steps = params.TRAFFIC_STEPS?.trim() ?: '10,50,100'
+            def soak = params.SOAK_SECONDS?.trim() ?: '60'
+            common.blueGreen("shift ${env.TARGET_COLOR} '${steps}' '${soak}'")
+          }
+        }
+      }
+    }
+
+    stage('Record Active Slot') {
+      steps {
+        script {
+          def common = load 'jenkins/common/common.groovy'
+          common.awsCredentialsOperation {
+            common.blueGreen("record ${env.TARGET_COLOR}")
+
+            def albDnsName = common.terraformOutputRaw('alb_dns_name')
+            def services = common.servicesList(env.SERVICES)
             echo "Site: http://${albDnsName}/  (paths: ${services.collect { "/${it}/" }.join(', ')})"
 
             sh 'mkdir -p reports'
@@ -137,9 +219,11 @@ pipeline {
               text: """Build:        ${env.BUILD_TAG}
 Environment:  ${params.Global_ENV}
 Region:       ${params.AWS_REGION}
-Image tag:    ${params.IMAGE_TAG}
-ECS cluster:  ${clusterName}
-ECS services: ${ecsServices.join(', ')}
+Image tag:    ${env.RELEASE_TAG}
+Live slot:    ${env.TARGET_COLOR}
+Rollback to:  ${env.ACTIVE_COLOR}
+Slots:
+${common.blueGreen('status', true)}
 Site URLs:
 ${services.collect { "  http://${albDnsName}/${it}/" }.join('\n')}
 """
@@ -156,10 +240,17 @@ ${services.collect { "  http://${albDnsName}/${it}/" }.join('\n')}
         try {
           def common = load 'jenkins/common/common.groovy'
           common.awsCredentialsOperation {
-            common.collectBuildReports(params.IMAGE_TAG)
+            common.collectBuildReports(env.RELEASE_TAG ?: '')
           }
         } catch (err) {
           echo "Report collection skipped: ${err}"
+        }
+
+        // ZAP result at the end of every build, pass or fail
+        if (fileExists('reports/zap/zap-summary.txt')) {
+          echo "===== ZAP scan report (full reports: build artifacts > reports/zap/) =====\n${readFile('reports/zap/zap-summary.txt')}"
+        } else {
+          echo 'ZAP scan report: not produced (the build stopped before the ZAP Baseline Scan stage).'
         }
 
         // Only readable reports. Never the binary plan, state or .terraform/ (they hold secrets).
