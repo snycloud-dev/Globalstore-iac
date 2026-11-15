@@ -163,9 +163,9 @@ def standbyColor(String activeColor) {
 
 // Runs the ZAP baseline (passive, safe for prod) scan against each service's ALB URL.
 //
-// ZAP runs inside its own container. Nothing from the host is mounted: reports are written to
-// /zap/wrk in the container and copied to <reportDir> in the workspace with `docker cp` at the
-// end. This also works when Jenkins itself runs in Docker, where host path mounts break.
+// Each service is scanned in a fresh ZAP container, retried once if ZAP itself fails (exit 3+).
+// Nothing from the host is mounted: reports are written to /zap/wrk in the container and copied
+// to <reportDir> in the workspace with `docker cp`. This also works when Jenkins runs in Docker.
 //
 // With slot set, every request carries X-Deployment-Slot: <slot>, so the ALB sends the scan
 // to that slot only (the standby release, before it takes traffic). Empty slot scans the live path.
@@ -174,6 +174,7 @@ def standbyColor(String activeColor) {
 //   zap-<svc>.conf  default rule config generated for that URL (-g, all rules WARN). Copy one to
 //                   .zap/rules.tsv, set rules to FAIL, and commit it to make findings block releases.
 //   zap-<svc>.html / .json / .md  the scan report
+//   zap-<svc>.log   full ZAP console output, including the reason for any scan error
 // plus zap-summary.txt with each service's result and alert counts by risk.
 //
 // Returns the worst ZAP exit code: 0 pass (warnings allowed by -I), 1 a FAIL-level alert,
@@ -192,14 +193,16 @@ def zapBaselineScan(String services, String zapImage, String slot = '', String r
     " -config replacer.full_list(0).regex=false" +
     " -config replacer.full_list(0).replacement=${slotName}\"" : ''
   def target = slotName ? "slot ${slotName}" : 'live traffic'
-  // One container per build, so parallel jobs on the same agent do not collide
-  def container = "zap-${env.BUILD_TAG ?: 'local'}".replaceAll('[^A-Za-z0-9_.-]', '-')
+  // Containers are named per build and service, so parallel jobs on the same agent do not collide
+  def prefix = "zap-${env.BUILD_TAG ?: 'local'}".replaceAll('[^A-Za-z0-9_.-]', '-')
 
   return sh(script: """
     set +e
-    ZAP_CONTAINER='${container}'
-    cleanup() { docker rm -f "\$ZAP_CONTAINER" >/dev/null 2>&1; }
-    # Remove the container even if the scan fails or the build is aborted
+    ZAP_PREFIX='${prefix}'
+    cleanup() {
+      docker ps -aq --filter "name=^\${ZAP_PREFIX}-" | xargs -r docker rm -f >/dev/null 2>&1
+    }
+    # Remove the containers even if a scan fails or the build is aborted
     trap cleanup EXIT INT TERM
 
     rm -rf ${reportDir}
@@ -208,38 +211,56 @@ def zapBaselineScan(String services, String zapImage, String slot = '', String r
 
     docker pull -q '${zapImage}' >/dev/null || echo "WARN: could not pull ${zapImage}; using the cached image."
 
-    # Keep one ZAP container alive for all services and run each scan with docker exec.
-    # root, as in the official zaproxy GitHub actions, so ZAP can write to /zap/wrk.
-    if ! docker run -d --name "\$ZAP_CONTAINER" --user root --entrypoint sleep '${zapImage}' infinity >/dev/null; then
-      echo "ERROR: could not start the ZAP container."
-      exit 3
-    fi
-    docker exec "\$ZAP_CONTAINER" mkdir -p /zap/wrk || exit 3
-
     rules=''
     if [ -f .zap/rules.tsv ]; then
       echo "Using rule config .zap/rules.tsv"
-      docker cp .zap/rules.tsv "\$ZAP_CONTAINER":/zap/wrk/rules.tsv && rules='-c rules.tsv'
+      rules='-c rules.tsv'
     fi
+
+    # One fresh container per scan. Reusing a container made the next ZAP start fail (exit 3)
+    # while the previous instance still held its home directory.
+    # No host mount: /zap/wrk is created in the container and copied out with docker cp.
+    # root, as in the official zaproxy GitHub actions, so ZAP can write to /zap/wrk.
+    scan_once() {
+      svc="\$1"
+      name="\${ZAP_PREFIX}-\${svc}"
+      docker rm -f "\${name}" >/dev/null 2>&1
+      if ! docker create --name "\${name}" --user root --entrypoint sh '${zapImage}' \\
+          -c 'mkdir -p /zap/wrk && if [ -f /zap/rules.tsv ]; then cp /zap/rules.tsv /zap/wrk/; fi && cd /zap/wrk && exec zap-baseline.py "\$@"' zap \\
+          -t "http://${albDnsName}/\${svc}/" -I \${rules} ${slotArgs} \\
+          -g "zap-\${svc}.conf" \\
+          -r "zap-\${svc}.html" -J "zap-\${svc}.json" -w "zap-\${svc}.md" >/dev/null; then
+        echo "ERROR: could not create the ZAP container for \${svc}." >> ${reportDir}/zap-\${svc}.log
+        return 3
+      fi
+      if [ -n "\${rules}" ]; then
+        docker cp .zap/rules.tsv "\${name}":/zap/rules.tsv >> ${reportDir}/zap-\${svc}.log 2>&1
+      fi
+      docker start -a "\${name}" >> ${reportDir}/zap-\${svc}.log 2>&1
+      rc=\$?
+      # docker cp also works on a stopped container
+      docker cp "\${name}":/zap/wrk/. ${reportDir}/ >/dev/null 2>&1 \\
+        || echo "ERROR: could not copy the reports out of the container." >> ${reportDir}/zap-\${svc}.log
+      docker rm -f "\${name}" >/dev/null 2>&1
+      return \${rc}
+    }
 
     worst=0
     results=''
     for svc in \$(echo '${services}' | tr ',' ' '); do
-      url="http://${albDnsName}/\${svc}/"
-      echo "===== ZAP baseline (${target}): \${url} ====="
-      docker exec "\$ZAP_CONTAINER" zap-baseline.py -t "\${url}" -I \${rules} ${slotArgs} \\
-        -g "zap-\${svc}.conf" \\
-        -r "zap-\${svc}.html" -J "zap-\${svc}.json" -w "zap-\${svc}.md"
-      rc=\$?
+      echo "===== ZAP baseline (${target}): http://${albDnsName}/\${svc}/ ====="
+      for attempt in 1 2; do
+        echo "----- attempt \${attempt} -----" >> ${reportDir}/zap-\${svc}.log
+        scan_once "\${svc}"
+        rc=\$?
+        # 0-2 is a real scan result. 3+ means ZAP itself failed, so try once more.
+        [ "\${rc}" -lt 3 ] && break
+        [ "\${attempt}" = 1 ] && echo "\${svc}: ZAP exited \${rc}, retrying in 15s" && sleep 15
+      done
+      cat ${reportDir}/zap-\${svc}.log
       results="\${results} \${svc}=\${rc}"
       [ "\${rc}" -gt "\${worst}" ] && worst=\${rc}
     done
-
-    # Copy every report and generated config from the container into the workspace
-    if ! docker cp "\$ZAP_CONTAINER":/zap/wrk/. ${reportDir}/; then
-      echo "ERROR: could not copy the ZAP reports out of the container."
-      [ "\${worst}" -lt 3 ] && worst=3
-    fi
 
     {
       echo "ZAP baseline scan"
@@ -263,7 +284,15 @@ def zapBaselineScan(String services, String zapImage, String slot = '', String r
           alerts=\${alerts:-no alerts}
         fi
         echo "\${svc}: \${verdict}  alerts: \${alerts}"
-        echo "  http://${albDnsName}/\${svc}/  -> zap-\${svc}.html"
+        if [ -f ${reportDir}/zap-\${svc}.html ]; then
+          echo "  http://${albDnsName}/\${svc}/  -> zap-\${svc}.html"
+        else
+          echo "  http://${albDnsName}/\${svc}/  -> no report, see zap-\${svc}.log"
+        fi
+        if [ "\${rc}" -ge 3 ]; then
+          echo "  Last ZAP output:"
+          tail -n 15 ${reportDir}/zap-\${svc}.log | sed 's/^/    /'
+        fi
       done
     } > ${reportDir}/zap-summary.txt
     cat ${reportDir}/zap-summary.txt
