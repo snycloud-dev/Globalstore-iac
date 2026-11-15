@@ -168,13 +168,13 @@ variable "microservices" {
 }
 
 variable "container_image_tag" {
-  description = "Default container image tag"
+  description = "Image tag in the Terraform-managed task definition revision. Releases replace it with the tag's pinned digest through script/ecs-blue-green.sh."
   type        = string
   default     = "latest"
 }
 
 variable "active_deployment_color" {
-  description = "Which deployment slot currently serves production traffic"
+  description = "Which deployment slot currently serves production traffic. Only used on first creation: after that, pass the SSM value with -var, as Jenkins does, or an apply moves traffic back."
   type        = string
   default     = "blue"
 

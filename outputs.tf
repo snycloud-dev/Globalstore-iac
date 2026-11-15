@@ -38,6 +38,11 @@ output "sns_topic_arn" {
   value       = module.alerts.sns_topic_arn
 }
 
+output "alb_5xx_alarm_name" {
+  description = "CloudWatch alarm checked during blue/green traffic shifts"
+  value       = module.alerts.alb_5xx_alarm_name
+}
+
 output "active_deployment_color" {
   description = "Currently active blue/green deployment slot"
   value       = var.active_deployment_color

@@ -18,6 +18,15 @@ resource "aws_sns_topic_policy" "alerts" {
         }
         Action   = "sns:Publish"
         Resource = aws_sns_topic.ecs_task_failure_sns.arn
+      },
+      {
+        Sid    = "AllowCloudWatchAlarmPublish"
+        Effect = "Allow"
+        Principal = {
+          Service = "cloudwatch.amazonaws.com"
+        }
+        Action   = "sns:Publish"
+        Resource = aws_sns_topic.ecs_task_failure_sns.arn
       }
     ]
   })

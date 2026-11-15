@@ -86,6 +86,11 @@ resource "aws_ecs_service" "services" {
   desired_count   = each.value.desired_count
   launch_type     = "FARGATE"
 
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
   network_configuration {
     subnets          = var.private_subnet_ids
     security_groups  = [var.ecs_sg_id]
@@ -96,6 +101,12 @@ resource "aws_ecs_service" "services" {
     target_group_arn = var.target_group_arns[each.key]
     container_name   = each.value.service_name
     container_port   = each.value.container_port
+  }
+
+  # script/ecs-blue-green.sh owns the running revision of each slot, and
+  # autoscaling owns its task count.
+  lifecycle {
+    ignore_changes = [task_definition, desired_count]
   }
 
   tags = merge(var.tags, {

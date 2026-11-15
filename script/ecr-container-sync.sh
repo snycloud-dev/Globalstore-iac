@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build and push Globalstore microservice images to ECR.
-# Used by the Jenkins pipeline's "ECR container image push" stage; ECS then
-# pulls the new image on the next force-new-deployment (handled separately
-# by the blue/green deploy stages).
+# Used by the Jenkins pipeline's "ECR container image push" stage. ECS picks up
+# the image when script/ecs-blue-green.sh deploys it to the standby slot.
 #
 # Usage:
 #   ./ecr-container-sync.sh -r ap-south-1 -t latest

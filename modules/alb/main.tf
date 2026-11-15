@@ -137,6 +137,33 @@ resource "aws_lb_listener_rule" "services" {
   }
 }
 
+# Reaches one slot directly, so a release can be tested before it takes traffic.
+# Priorities sit ahead of the weighted rules above.
+resource "aws_lb_listener_rule" "slot_test" {
+  for_each = local.service_slots
+
+  listener_arn = local.active_listener_arn
+  priority     = 10 + index(sort(keys(local.service_slots)), each.key)
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.services[each.key].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/${each.value.service_name}/*"]
+    }
+  }
+
+  condition {
+    http_header {
+      http_header_name = "X-Deployment-Slot"
+      values           = [each.value.slot]
+    }
+  }
+}
+
 #resource "aws_route53_record" "alb_alias" {
 #  count   = local.enable_dns_resources ? 1 : 0
 #  zone_id = var.route53_zone_id
